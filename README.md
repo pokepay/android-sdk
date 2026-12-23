@@ -95,12 +95,98 @@ new Thread(new Runnable() {
 ```
 
 ## Authorization
+
+The SDK supports two OAuth flows:
+
+| Flow | Class | Use it for |
+|---|---|---|
+| PKCE | `Pokepay.PKCEOAuthClient` | Apps. No client secret is shipped in the app. |
+| Client secret | `Pokepay.OAuthClient` | Existing apps, for compatibility. It behaves as in earlier versions. |
+
+Use PKCE for apps. Anything shipped in an APK, including a client secret, can be extracted from it, and whoever holds the secret can act as your OAuth client.
+
+### PKCE flow
+
+Before you start:
+
+- Your OAuth client must be registered as a PKCE client on the Pokepay side.
+- The client's redirect URI must have a scheme and a host, such as `myapp://oauth/callback`. A URI without a host, such as `com.example.app:/callback`, is rejected.
+- Passing the redirect URI to `PKCEOAuthClient` is optional. If you pass it, it must equal the registered value exactly. The browser is always sent back to the registered redirect URI.
+- A PKCE client cannot redeem delegation codes (`ExchangeDelegationCode`) or use token exchange (`TokenExchange`): both need a client secret.
+
+1. Create an authorization request and open its URL in a browser, for example Custom Tabs (`androidx.browser:browser` in your app).
+
+```java
+Pokepay.PKCEOAuthClient oauthClient = new Pokepay.PKCEOAuthClient(clientId, "myapp://oauth/callback");
+PKCEAuthorizationRequest authRequest = oauthClient.createAuthorizationRequest();
+// or oauthClient.createAuthorizationRequest(contact), like OAuthClient.getAuthorizationUrl(contact)
+new CustomTabsIntent.Builder().build().launchUrl(activity, Uri.parse(authRequest.getUrl()));
+```
+
+2. Keep the `PKCEAuthorizationRequest` until the callback arrives. The SDK does not keep it for you, and Android may kill your app's process while the user is in the browser, so it must survive process death. It is `Serializable` (for example `outState.putSerializable("authRequest", authRequest)` in `onSaveInstanceState`), or you can store its four strings and rebuild it:
+
+```java
+PKCEAuthorizationRequest authRequest = new PKCEAuthorizationRequest(
+        url, state, codeVerifier, redirectUri); // values from getUrl(), getState(), getCodeVerifier(), getRedirectUri()
+```
+
+Treat the code verifier as a secret, and discard the request once the code has been exchanged.
+
+3. Receive the redirect in an activity registered for the redirect URI, and take the authorization code from it.
+
+```xml
+<activity android:name=".OAuthCallbackActivity" android:exported="true">
+    <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="myapp" android:host="oauth" android:path="/callback" />
+    </intent-filter>
+</activity>
+```
+
+```java
+try {
+    String code = authRequest.getAuthorizationCode(getIntent().getDataString());
+    // go to step 4
+} catch (PKCECallbackError e) {
+    switch (e.getReason()) {
+        case ACCESS_DENIED:       // the user declined
+        case AUTHORIZATION_ERROR: // e.getError() is the server's error, such as "invalid_request"
+        case STATE_MISMATCH:      // not the answer to this request: ignore it
+        case MISSING_CODE:
+    }
+}
+```
+
+4. Exchange the code for an access token. Network calls must not run on the main thread.
+
+```java
+new Thread(new Runnable() {
+    @Override
+    public void run() {
+        try {
+            AccessToken accessToken = oauthClient.getAccessToken(code, authRequest.getCodeVerifier());
+        } catch (ProcessingError | OAuthRequestError err) {
+            // err.error and err.statusCode hold the server's response for OAuthRequestError
+        }
+    }
+}).start();
+```
+
+5. Refresh the access token when it expires.
+
+```java
+AccessToken refreshed = oauthClient.refreshAccessToken(accessToken.refresh_token);
+```
+
+### Client secret flow
+
 1. Open Authorization URL in Web browser (like webview)
 
 ```java
-Pokepay pokepay = new Pokepay();
-pokepay.NewOAuthClient(clientId, clientSecret);
-pokepay.oAuthClient.getAuthorizationUrl();
+Pokepay.OAuthClient oclient = new Pokepay.OAuthClient(clientId, clientSecret);
+oclient.getAuthorizationUrl();
 // => https://www.pokepay.jp/oauth/authorize?client_id=xxxxxxxxxxx&response_type=code
 ```
 
@@ -119,3 +205,8 @@ new Thread(new Runnable() {
 }).start();
 ```
 
+5. Refresh the access token when it expires
+
+```java
+AccessToken refreshed = oclient.refreshAccessToken(accessToken.refresh_token);
+```

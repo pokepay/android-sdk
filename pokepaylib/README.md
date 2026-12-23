@@ -13,6 +13,8 @@ Scan a token and make a new transaction via Bank APIs.
 Make a new token for sending/receiving money, which can be done with ```scanToken```.
 
 ### [Class] Pokepay.OAuthClient
+OAuth client for the client secret flow, kept for compatibility. A secret shipped in an app can be extracted from it, so apps should use ```Pokepay.PKCEOAuthClient```.
+
 - ```clientId``` (String): OAuth client ID
 - ```clientSecret``` (String): OAuth client secret
 
@@ -21,6 +23,40 @@ Get the OAuth authorization URL to open with an external browser. (ex. https://w
 
 ### [Method] OAuthClient.getAccessToken(String code)
 Exchange authorization code, a string in redirection URL, with an access token.
+
+### [Method] OAuthClient.refreshAccessToken(String refreshToken)
+Get a new access token with a refresh token.
+
+### [Class] Pokepay.PKCEOAuthClient
+OAuth client for the PKCE flow, which needs no client secret. The OAuth client must be registered as a PKCE client on the Pokepay side.
+A PKCE client cannot redeem delegation codes or use token exchange: both need a client secret.
+
+- ```clientId``` (String): OAuth client ID
+- ```redirectUri``` (String, optional): Sent only when given, and then it must equal the registered redirect URI exactly. The registered redirect URI needs a scheme and a host (ex. ```myapp://oauth/callback```; ```com.example.app:/callback``` is rejected).
+
+### [Method] PKCEOAuthClient.createAuthorizationRequest() / createAuthorizationRequest(String contact)
+Generate a new ```state``` and ```code_verifier```, and return a ```PKCEAuthorizationRequest``` holding the authorization URL to open with an external browser. The app must keep the request until the callback, including across process death.
+
+### [Method] PKCEOAuthClient.getAccessToken(String code, String codeVerifier)
+Exchange the authorization code for an access token. Pass ```getCodeVerifier()``` of the request the code answers.
+
+### [Method] PKCEOAuthClient.refreshAccessToken(String refreshToken)
+Get a new access token with a refresh token.
+
+### [Class] PKCEAuthorizationRequest
+What the app keeps from opening the authorization URL until the callback. It is ```Serializable```, and can be rebuilt with ```new PKCEAuthorizationRequest(url, state, codeVerifier, redirectUri)```.
+
+- ```url``` (String): The authorization URL to open
+- ```state``` (String)
+- ```codeVerifier``` (String): Keep it secret until the code is exchanged
+- ```redirectUri``` (String, nullable)
+
+### [Method] PKCEAuthorizationRequest.getAuthorizationCode(String callbackUrl)
+Return the authorization code from the URL the browser redirected to, or throw ```PKCECallbackError```. Checks run in this order: ```error``` in the fragment, ```error``` in the query, ```state```, ```code```.
+
+### [Class] PKCECallbackError
+- ```getReason()```: ```ACCESS_DENIED``` (the user declined), ```AUTHORIZATION_ERROR``` (any other ```error```), ```STATE_MISMATCH``` (the callback does not answer this request, including a missing ```state```), ```MISSING_CODE```
+- ```getError()```: The ```error``` value the server sent, or null
 
 
 # Low Level APIs
@@ -276,6 +312,20 @@ Jwtによる取引の決済
 - ```code``` (String): コードの指定
 - ```clientId``` (String): ClientId
 - ```clientSecret``` (String): ClientSecret
+
+### [Class] ExchangeAuthCodeWithPKCE -> AccessToken
+PKCEクライアントで認可コードをAccessTokenに交換する。client_secretは送らない
+
+- ```code``` (String): コードの指定
+- ```clientId``` (String): ClientId
+- ```codeVerifier``` (String): 認可リクエストを作成したときのcode_verifier
+- ```redirectUri``` (String): 省略可 (null)。指定する場合は登録済みのリダイレクトURIと完全に一致させる
+
+### [Class] RefreshPKCEAccessToken -> AccessToken
+PKCEクライアントでリフレッシュトークンから新しいAccessTokenを取得する。client_secretは送らない
+
+- ```refreshToken``` (String): リフレッシュトークン
+- ```clientId``` (String): ClientId
 
 ## Pokeregi
 ### [Class] BLEController

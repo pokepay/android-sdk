@@ -30,6 +30,9 @@ import jp.pokepay.pokepaylib.BankAPI.Transaction.CreateTransactionWithJwt;
 import jp.pokepay.pokepaylib.BankAPI.User.GetUserSettingUrl;
 import jp.pokepay.pokepaylib.OAuthAPI.OAuthRequestError;
 import jp.pokepay.pokepaylib.OAuthAPI.Token.ExchangeAuthCode;
+import jp.pokepay.pokepaylib.OAuthAPI.Token.ExchangeAuthCodeWithPKCE;
+import jp.pokepay.pokepaylib.OAuthAPI.Token.RefreshAccessToken;
+import jp.pokepay.pokepaylib.OAuthAPI.Token.RefreshPKCEAccessToken;
 import jp.pokepay.pokepaylib.Parameters.Product;
 import jp.pokepay.pokepaylib.Parameters.TransactionStrategy;
 import jp.pokepay.pokepaylib.Pokeregi.BLEController;
@@ -383,6 +386,80 @@ public class Pokepay {
             ExchangeAuthCode exchangeAuthCode = new ExchangeAuthCode(code, clientId, clientSecret);
             AccessToken accessToken = exchangeAuthCode.send();
             return accessToken;
+        }
+
+        public AccessToken refreshAccessToken(String refreshToken) throws ProcessingError, OAuthRequestError {
+            RefreshAccessToken refreshAccessToken = new RefreshAccessToken(refreshToken, clientId, clientSecret);
+            return refreshAccessToken.send();
+        }
+    }
+
+    /**
+     * OAuth client for apps, which can't keep a client secret. Separate from {@link OAuthClient} so the two
+     * flows can't be mixed by passing or omitting one argument. Delegation codes and token exchange need a
+     * secret, so this client offers neither.
+     */
+    public static class PKCEOAuthClient {
+        private final String clientId;
+        private final String redirectUri;
+
+        public PKCEOAuthClient(String clientId) {
+            this(clientId, null);
+        }
+
+        /**
+         * @param redirectUri may be null. When given, it must equal the redirect URI registered for the client.
+         */
+        public PKCEOAuthClient(String clientId, String redirectUri) {
+            this.clientId = clientId;
+            this.redirectUri = redirectUri;
+        }
+
+        public PKCEAuthorizationRequest createAuthorizationRequest() {
+            return newAuthorizationRequest(null);
+        }
+
+        public PKCEAuthorizationRequest createAuthorizationRequest(String contact) throws ProcessingError {
+            return newAuthorizationRequest(contact);
+        }
+
+        public AccessToken getAccessToken(String code, String codeVerifier) throws ProcessingError, OAuthRequestError {
+            return exchangeAuthCodeRequest(code, codeVerifier).send();
+        }
+
+        public AccessToken refreshAccessToken(String refreshToken) throws ProcessingError, OAuthRequestError {
+            RefreshPKCEAccessToken refreshPKCEAccessToken = new RefreshPKCEAccessToken(refreshToken, clientId);
+            return refreshPKCEAccessToken.send();
+        }
+
+        ExchangeAuthCodeWithPKCE exchangeAuthCodeRequest(String code, String codeVerifier) {
+            return new ExchangeAuthCodeWithPKCE(code, clientId, codeVerifier, redirectUri);
+        }
+
+        private PKCEAuthorizationRequest newAuthorizationRequest(String contact) {
+            final String state = PKCE.randomBase64Url();
+            final String codeVerifier = PKCE.randomBase64Url();
+            final StringBuilder url = new StringBuilder(Env.current().WWW_BASE_URL())
+                    .append("/oauth/authorize?client_id=").append(clientId)
+                    .append("&response_type=code")
+                    .append("&code_challenge=").append(PKCE.codeChallenge(codeVerifier))
+                    .append("&code_challenge_method=S256")
+                    .append("&state=").append(state);
+            if (redirectUri != null) {
+                url.append("&redirect_uri=").append(urlEncode(redirectUri));
+            }
+            if (contact != null) {
+                url.append("&contact=").append(urlEncode(contact));
+            }
+            return new PKCEAuthorizationRequest(url.toString(), state, codeVerifier, redirectUri);
+        }
+
+        private static String urlEncode(String value) {
+            try {
+                return URLEncoder.encode(value, "UTF-8");
+            } catch (UnsupportedEncodingException e) {
+                throw new IllegalStateException("Broken VM does not support UTF-8");
+            }
         }
     }
 }
